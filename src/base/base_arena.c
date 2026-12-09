@@ -1,9 +1,22 @@
 
+#ifdef __has_include
+#   if __has_include(<sanitizer/asan_interface.h>)
+#       include <sanitizer/asan_interface.h>
+#       define ASAN_AVAILABLE
+#   endif
+#endif
+
+#ifndef ASAN_AVAILABLE
+#   define ASAN_POISON_MEMORY_REGION(addr, size) ((void)(addr), (void)(size))
+#   define ASAN_UNPOISON_MEMORY_REGION(addr, size) ((void)(addr), (void)(size))
+#endif
+
 mem_arena* arena_create(u64 reserve_size, u64 commit_size, u32 flags) {
     u32 page_size = plat_page_size();
 
     reserve_size = ALIGN_UP_POW2(reserve_size, page_size);
     commit_size = ALIGN_UP_POW2(commit_size, page_size);
+    commit_size = MIN(commit_size, reserve_size);
 
     mem_arena* arena = plat_mem_reserve(reserve_size);
 
@@ -11,23 +24,22 @@ mem_arena* arena_create(u64 reserve_size, u64 commit_size, u32 flags) {
         arena = NULL;
     }
 
-    if (arena == NULL) {
-        plat_fatal_error("Fatal error: unable to commit memory for arena", 1);
+    if (arena != NULL) {
+        ASAN_POISON_MEMORY_REGION(arena, reserve_size);
+        ASAN_UNPOISON_MEMORY_REGION(arena, ARENA_HEADER_SIZE);
+
+        arena->current = arena;
+        arena->prev = NULL;
+
+        arena->reserve_size = reserve_size;
+        arena->commit_size = commit_size;
+
+        arena->flags = flags;
+
+        arena->base_pos = 0;
+        arena->pos = ARENA_HEADER_SIZE;
+        arena->commit_pos = commit_size;
     }
-
-    // TODO: ASAN stuff for memory
-
-    arena->current = arena;
-    arena->prev = NULL;
-
-    arena->reserve_size = reserve_size;
-    arena->commit_size = commit_size;
-
-    arena->flags = flags;
-
-    arena->base_pos = 0;
-    arena->pos = ARENA_HEADER_SIZE;
-    arena->commit_pos = commit_size;
 
     return arena;
 }
@@ -104,14 +116,14 @@ void* arena_push(mem_arena* arena, u64 size, b32 non_zero) {
         }
     }
 
-    if (out == NULL) {
-        plat_fatal_error("Fatal error: failed to allocate memory on arena", 1);
-    }
+    if (out != NULL) {
+        ASAN_UNPOISON_MEMORY_REGION(out, ALIGN_UP_POW2(size, ARENA_ALIGN));
 
-    current->pos = new_pos;
+        current->pos = new_pos;
 
-    if (!non_zero) {
-        memset(out, 0, size);
+        if (!non_zero) {
+            memset(out, 0, size);
+        }
     }
 
     return out;
@@ -133,6 +145,15 @@ void arena_pop_to(mem_arena* arena, u64 pos) {
     arena->current = current;
     current->pos = MAX(pos - current->base_pos, ARENA_HEADER_SIZE);
 
+    ASAN_POISON_MEMORY_REGION(
+        current + ARENA_HEADER_SIZE,
+        current->reserve_size - ARENA_HEADER_SIZE
+    );
+
+    ASAN_UNPOISON_MEMORY_REGION(
+        current, ALIGN_UP_POW2(current->pos, ARENA_ALIGN)
+    );
+
     if (arena->flags & ARENA_FLAG_DECOMMIT) {
         u64 required_commit_pos = current->pos + current->commit_size - 1;
         required_commit_pos -= required_commit_pos % current->commit_size;
@@ -141,15 +162,11 @@ void arena_pop_to(mem_arena* arena, u64 pos) {
         if (required_commit_pos < current->commit_pos) {
             u8* commit_pointer = (u8*)current + required_commit_pos;
 
-            if (!plat_mem_decommit(
+            if (plat_mem_decommit(
                 commit_pointer, current->commit_pos - required_commit_pos
             )) {
-                plat_fatal_error(
-                    "Fatal error: failed to decommit arena memory", 1
-                );
+                current->commit_pos = required_commit_pos;
             }
-            
-            current->commit_pos = required_commit_pos;
         }
     }
 }

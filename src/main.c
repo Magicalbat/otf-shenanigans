@@ -9,6 +9,11 @@ int main(void) {
 
     mem_arena* perm_arena = arena_create(MiB(64), MiB(1), ARENA_FLAG_GROWABLE);
 
+    u8* test0 = PUSH_ARRAY(perm_arena, u8, 64);
+    test0[63] = 123;
+    u8* test1 = PUSH_ARRAY(perm_arena, u8, 64);
+    test1[63] = 123;
+
     info_emitf("Hello there %u", 123);
     error_emitf("Hello there %u", 321);
 
