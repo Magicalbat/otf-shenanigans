@@ -403,7 +403,7 @@ string8 str8_from_str16(mem_arena* arena, string16 str, b32 null_terminate) {
 
         offset += decode.len;
         
-        out_size += utf8_encode(decode.codepoint, out);
+        out_size += utf8_encode(decode.codepoint, out + out_size);
     }
 
     u64 required_chars = out_size + (null_terminate ? 1 : 0);

@@ -172,6 +172,85 @@ b32 plat_file_delete(string8 file_name) {
     return ret;
 }
 
+string8_list plat_list_dir(
+    mem_arena* arena, string8 dir_path, b32 include_dirs
+) {
+    if (dir_path.size == 0) { return (string8_list) { 0 }; }
+
+    mem_arena_temp scratch = arena_scratch_get(NULL, 0);
+    string8 wildcard_path8 = { 
+        // dir_path + wildcard
+        .size = dir_path.size + 2
+    };
+    wildcard_path8.str = PUSH_ARRAY_NZ(scratch.arena, u8, wildcard_path8.size);
+
+    // Constructing wildcard path in utf8
+    memcpy(wildcard_path8.str, dir_path.str, dir_path.size);
+    wildcard_path8.str[wildcard_path8.size-2] = '\\';
+    wildcard_path8.str[wildcard_path8.size-1] = '*';
+
+    string16 wildcard_path16 = str16_from_str8(
+        scratch.arena, wildcard_path8, true
+    );
+
+    WIN32_FIND_DATAW find_data = { 0 };
+    HANDLE find_handle = FindFirstFileW(wildcard_path16.str, &find_data);
+    arena_scratch_release(scratch);
+
+    if (find_handle == INVALID_HANDLE_VALUE) { 
+        return (string8_list){ 0 };
+    }
+
+    string8_list files_list = { 0 };
+
+    // cFileName is 260 u16s, the maximum length of the equivalent utf8 
+    // encoding is 3 * 260 u8s
+    u8 filename_utf8[3 * 260] = { 0 };
+
+    b32 trailing_sep = (dir_path.str[dir_path.size-1] == '\\') ||
+        (dir_path.str[dir_path.size-1] == '/');
+
+    do {
+        if (
+            !include_dirs &&
+            (find_data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+        ) {
+            continue;
+        }
+
+        string16 name16 = (string16){ .str = find_data.cFileName };
+        while (name16.size < 260 && name16.str[name16.size] != 0) {
+            name16.size++;
+        }
+
+        u64 pos16 = 0, pos8 = 0;
+        while (pos16 < name16.size && pos8 < sizeof(filename_utf8)) {
+            string_decode decode = utf16_decode(name16, pos16);
+            pos16 += decode.len;
+
+            pos8 += utf8_encode(decode.codepoint, filename_utf8 + pos8);
+        }
+
+        u64 path_size = dir_path.size + !trailing_sep + pos8;
+        string8 path = {
+            .size = path_size,
+            .str = PUSH_ARRAY_NZ(arena, u8, path_size)
+        };
+
+        memcpy(path.str, dir_path.str, dir_path.size);
+        if (!trailing_sep) {
+            path.str[dir_path.size] = '\\';
+            memcpy(path.str + dir_path.size + 1, filename_utf8, pos8);
+        } else {
+            memcpy(path.str + dir_path.size, filename_utf8, pos8);
+        }
+
+        str8_list_add(arena, &files_list, path);
+    } while (FindNextFileW(find_handle, &find_data));
+
+    return files_list;
+}
+
 void plat_get_entropy(void* data, u64 size) {
     BCryptGenRandom(NULL, data, (u32)(size & (~(u32)0)), BCRYPT_USE_SYSTEM_PREFERRED_RNG);
 }
