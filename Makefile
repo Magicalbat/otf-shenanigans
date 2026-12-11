@@ -2,7 +2,7 @@
 CC = clang
 CFLAGS = -m64 -std=c11 -Isrc 
 DEBUG_CFLAGS = -DDEBUG -g -O0 -fsanitize=address
-RELEASE_CFLAGS = -DNDEBUG -O2
+RELEASE_CFLAGS = -DNDEBUG -O3
 
 CFLAGS += -Wall -Wextra -pedantic -Wconversion
 
